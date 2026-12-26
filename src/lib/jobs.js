@@ -81,8 +81,8 @@ async function makePaddedFile(v, padFrames = PAD_FRAMES) {
     let count = 0, lastKey = null, lastPkt = null;
     let pkt = await sink.getFirstPacket();
     while (pkt) {
-      await vsrc.add(new EncodedPacket(pkt.data, pkt.type, pkt.timestamp, pkt.duration,
-        pkt.sequenceNumber, pkt.byteLength, pkt.sideData));
+      // 直接复用从源轨读到的编码包，避免逐包再构造 EncodedPacket 增加内存抖动
+      await vsrc.add(pkt);
       lastPkt = pkt;
       if (pkt.type === 'key') lastKey = pkt;
       count++;
@@ -161,7 +161,7 @@ async function convertSegment(job, v, keep, migan, stabilizer, fusion, start, en
         continue;
       }
       if (/network/i.test(errText(e))) {
-        throw new Error(`${stage}时视频读取失败（${errText(e)}）。若反复出现，可将「每段时长」调为 5 秒或重启应用后重试。`);
+        throw new Error(`${stage}时视频读取失败（${errText(e)}）。该文件句柄可能已失效，请重新选择一次原视频后重试，或将「每段时长」调为 5 秒。`);
       }
       throw e;
     } finally {
@@ -204,7 +204,7 @@ async function runSegments(job, v, keep, { migan, stabilizer, fusion, onProgress
   const W = job.source.width, H = job.source.height;
   const doneSet = new Set(job.done);
   job.bytes = await segmentBytes(job);
-  let padded = null, padAttempted = false;
+  let padded = null, padAttempted = false, padFallback = '';
   for (let i = 0; i < job.totalSegments; i++) {
     if (doneSet.has(i) && job.segFiles[i] && (await readBytes(`${job.dir}/${job.segFiles[i]}`))) continue;
     if (pauseSignal && pauseSignal.aborted) {
@@ -226,14 +226,19 @@ async function runSegments(job, v, keep, { migan, stabilizer, fusion, onProgress
     if (isLast && !padAttempted) {
       padAttempted = true;
       try { padded = await makePaddedFile(v); }
-      catch (e) { console.warn('尾部补帧不可用，回退原片', e); }
+      catch (e) {
+        // 补帧需要额外复制整段视频的编码包，内存吃紧时可能失败。
+        // 此时安全降级回原片，绝不能带着 padded=null 去读 padded.file。
+        padFallback = errText(e);
+        console.warn('尾部补帧不可用，回退原片：', e);
+      }
     }
     const trimEnd = isLast && padded ? end + padded.padSec : end;
     onProgress && onProgress({ job, segment: i, phase: 'segment', start, end, processed: start });
     let seg;
     try {
       seg = await convertSegment(job, v, keep, migan, stabilizer, fusion,
-        start, end, trimEnd, maxTs, isLast ? padded.file : null,
+        start, end, trimEnd, maxTs, isLast && padded ? padded.file : null,
         frameIdx => {
           const processed = Math.min(job.source.duration, start + frameIdx / fps);
           onProgress && onProgress({ job, segment: i, phase: 'segment', start, end, processed });
@@ -259,6 +264,7 @@ async function runSegments(job, v, keep, { migan, stabilizer, fusion, onProgress
     job.updatedAt = Date.now();
     await writeJson(`${job.dir}/task.json`, job);
   }
+  if (padFallback) job.padFallback = padFallback;
   job.status = 'merging';
   job.updatedAt = Date.now();
   await writeJson(`${job.dir}/task.json`, job);
@@ -278,12 +284,15 @@ async function mergeJob(job, v, onStatus) {
   // 从第一段读取解码器配置，供最终 MP4 的 avcC 等描述信息使用
   const firstBytes = await readBytes(`${job.dir}/${job.segFiles[0]}`);
   if (!firstBytes) throw new Error('找不到第 1 段文件，无法合并');
+  const inputs = [];
   const firstInput = new Input({ source: new BlobSource(new Blob([firstBytes])), formats: ALL_FORMATS });
+  inputs.push(firstInput);
   const firstTrack = await firstInput.getPrimaryVideoTrack();
   const vDecoderConfig = firstTrack ? await firstTrack.getDecoderConfig() : null;
   output.addVideoTrack(vsrc, vDecoderConfig ? { decoderConfig: vDecoderConfig } : undefined);
 
   const ainput = new Input({ source: new BlobSource(v.file), formats: ALL_FORMATS });
+  inputs.push(ainput);
   const atrack = await ainput.getPrimaryAudioTrack();
   let asrc = null;
   if (atrack) {
@@ -295,43 +304,48 @@ async function mergeJob(job, v, onStatus) {
 
   let lastOutTs = -1, mergedFrames = 0;
   const hardEnd = (job.source.lastFrameTs ?? job.source.duration) + 1e-4;
-  for (let i = 0; i < job.totalSegments; i++) {
-    onStatus && onStatus(`正在合并第 ${i + 1}/${job.totalSegments} 段…`);
-    const bytes = i === 0 ? firstBytes : await readBytes(`${job.dir}/${job.segFiles[i]}`);
-    if (!bytes) throw new Error(`找不到第 ${i + 1} 段文件，无法合并`);
-    const segInput = i === 0 ? firstInput : new Input({ source: new BlobSource(new Blob([bytes])), formats: ALL_FORMATS });
-    const track = await segInput.getPrimaryVideoTrack();
-    if (!track) throw new Error(`第 ${i + 1} 段无视频轨`);
-    const sink = new EncodedPacketSink(track);
-    const offset = i * job.segmentSec;
-    let pkt = await sink.getFirstPacket();
-    while (pkt) {
-      const ts = pkt.timestamp + offset;
-      // 与转换阶段双重保险：丢弃重复时间戳或超出视频轨真实末帧的补帧
-      if (ts <= lastOutTs + 1e-5 || ts >= hardEnd) {
+  try {
+    for (let i = 0; i < job.totalSegments; i++) {
+      onStatus && onStatus(`正在合并第 ${i + 1}/${job.totalSegments} 段…`);
+      const bytes = i === 0 ? firstBytes : await readBytes(`${job.dir}/${job.segFiles[i]}`);
+      if (!bytes) throw new Error(`找不到第 ${i + 1} 段文件，无法合并`);
+      const segInput = i === 0 ? firstInput : new Input({ source: new BlobSource(new Blob([bytes])), formats: ALL_FORMATS });
+      if (i > 0) inputs.push(segInput);
+      const track = await segInput.getPrimaryVideoTrack();
+      if (!track) throw new Error(`第 ${i + 1} 段无视频轨`);
+      const sink = new EncodedPacketSink(track);
+      const offset = i * job.segmentSec;
+      let pkt = await sink.getFirstPacket();
+      while (pkt) {
+        const ts = pkt.timestamp + offset;
+        // 与转换阶段双重保险：丢弃重复时间戳或超出视频轨真实末帧的补帧
+        if (ts <= lastOutTs + 1e-5 || ts >= hardEnd) {
+          pkt = await sink.getNextPacket(pkt);
+          continue;
+        }
+        lastOutTs = ts;
+        const shifted = new EncodedPacket(pkt.data, pkt.type, ts, pkt.duration,
+          pkt.sequenceNumber, pkt.byteLength, pkt.sideData);
+        await vsrc.add(shifted);
+        mergedFrames++;
         pkt = await sink.getNextPacket(pkt);
-        continue;
       }
-      lastOutTs = ts;
-      const shifted = new EncodedPacket(pkt.data, pkt.type, ts, pkt.duration,
-        pkt.sequenceNumber, pkt.byteLength, pkt.sideData);
-      await vsrc.add(shifted);
-      mergedFrames++;
-      pkt = await sink.getNextPacket(pkt);
     }
-  }
-  if (asrc) {
-    onStatus && onStatus('正在回填原音轨…');
-    const asink = new EncodedPacketSink(atrack);
-    let ap = await asink.getFirstPacket();
-    while (ap) {
-      if (ap.timestamp >= job.source.duration + 1e-4) break;
-      await asrc.add(ap); ap = await asink.getNextPacket(ap);
+    if (asrc) {
+      onStatus && onStatus('正在回填原音轨…');
+      const asink = new EncodedPacketSink(atrack);
+      let ap = await asink.getFirstPacket();
+      while (ap) {
+        if (ap.timestamp >= job.source.duration + 1e-4) break;
+        await asrc.add(ap); ap = await asink.getNextPacket(ap);
+      }
     }
+    await output.finalize();
+    onStatus && onStatus('合并完成');
+  } finally {
+    // 合并阶段每个分段都会新建 Input，异常路径也必须全部释放，避免安卓 WebView 句柄泄漏
+    for (const inp of inputs) { try { inp.dispose(); } catch { /* 已释放 */ } }
   }
-  await output.finalize();
-  onStatus && onStatus('合并完成');
-  try { firstInput.dispose(); ainput.dispose(); } catch { /* 已释放 */ }
   return { blob: new Blob([target.buffer], { type: job.ext === 'webm' ? 'video/webm' : 'video/mp4' }), mergedFrames };
 }
 

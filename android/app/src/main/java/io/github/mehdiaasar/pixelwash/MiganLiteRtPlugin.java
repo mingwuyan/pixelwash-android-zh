@@ -91,26 +91,34 @@ public class MiganLiteRtPlugin extends Plugin {
                     input[2 * N + i] = g * m;
                     input[3 * N + i] = b * m;
                 }
+                // TensorBuffer 持有 native 句柄，每帧必须显式 close，
+                // 否则长视频连续推理会在安卓上累积 native 内存并诱发读取/解码失败。
                 List<TensorBuffer> inBuf = model.createInputBuffers();
                 List<TensorBuffer> outBuf = model.createOutputBuffers();
-                inBuf.get(0).writeFloat(input);
-                model.run(inBuf, outBuf);
-                float[] out = outBuf.get(0).readFloat();
-                if (out.length < 3 * N) throw new IllegalStateException("unexpected output size");
+                byte[] res;
+                try {
+                    inBuf.get(0).writeFloat(input);
+                    model.run(inBuf, outBuf);
+                    float[] out = outBuf.get(0).readFloat();
+                    if (out.length < 3 * N) throw new IllegalStateException("unexpected output size");
 
-                // 输出同样按平面 CHW 返回，与 JS 侧读取一致
-                byte[] res = new byte[3 * N];
-                for (int i = 0; i < N; i++) {
-                    float m = (maskBytes[i] & 0xFF) / 255.0f;
-                    float rIn = (rgbBytes[i] & 0xFF) / 127.5f - 1.0f;
-                    float gIn = (rgbBytes[N + i] & 0xFF) / 127.5f - 1.0f;
-                    float bIn = (rgbBytes[2 * N + i] & 0xFF) / 127.5f - 1.0f;
-                    float r = rIn * m + out[i] * (1.0f - m);
-                    float g = gIn * m + out[N + i] * (1.0f - m);
-                    float b = bIn * m + out[2 * N + i] * (1.0f - m);
-                    res[i] = clampByte((r + 1.0f) * 127.5f);
-                    res[N + i] = clampByte((g + 1.0f) * 127.5f);
-                    res[2 * N + i] = clampByte((b + 1.0f) * 127.5f);
+                    // 输出同样按平面 CHW 返回，与 JS 侧读取一致
+                    res = new byte[3 * N];
+                    for (int i = 0; i < N; i++) {
+                        float m = (maskBytes[i] & 0xFF) / 255.0f;
+                        float rIn = (rgbBytes[i] & 0xFF) / 127.5f - 1.0f;
+                        float gIn = (rgbBytes[N + i] & 0xFF) / 127.5f - 1.0f;
+                        float bIn = (rgbBytes[2 * N + i] & 0xFF) / 127.5f - 1.0f;
+                        float r = rIn * m + out[i] * (1.0f - m);
+                        float g = gIn * m + out[N + i] * (1.0f - m);
+                        float b = bIn * m + out[2 * N + i] * (1.0f - m);
+                        res[i] = clampByte((r + 1.0f) * 127.5f);
+                        res[N + i] = clampByte((g + 1.0f) * 127.5f);
+                        res[2 * N + i] = clampByte((b + 1.0f) * 127.5f);
+                    }
+                } finally {
+                    for (TensorBuffer b : inBuf) b.close();
+                    for (TensorBuffer b : outBuf) b.close();
                 }
                 JSObject ret = new JSObject();
                 ret.put("rgb", Base64.encodeToString(res, Base64.NO_WRAP));

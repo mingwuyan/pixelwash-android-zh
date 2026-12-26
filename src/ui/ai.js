@@ -107,6 +107,21 @@ export function renderAi(root) {
   </div>`;
 
   let v = null, mask = null, baseMask = null, keep = null, frame = null, result = null, busy = false, expandPx = 0;
+
+  // 显式释放解码器与文件流：安卓 WebView 不会及时回收 Input/CanvasSink，
+  // 反复导入视频或重试任务会累积 MediaCodec 实例与失效的 File 句柄。
+  function releaseDecoder(obj) {
+    if (!obj) return;
+    if (obj.input) { try { obj.input.dispose(); } catch { /* 已释放 */ } }
+    obj.input = null; obj.track = null; obj.sink = null;
+  }
+  // 预览解码器按需恢复：不在失败后立刻重开，避免与下一次处理竞争同一视频文件。
+  async function ensurePreview() {
+    if (v && v.file && !v.sink) {
+      try { Object.assign(v, await openVideo(v.file)); }
+      catch (e) { console.warn('恢复预览解码器失败', e); }
+    }
+  }
   let marks = [], markKey = '', prevMask = null, pauseCtrl = null;
   const cv = $('#cv'), ctx = cv.getContext('2d'), prog = progress(root);
   const ALL_TOOLS = ['addMark', 'delMark', 'clearMarks', 'autoDetect', 'openDraw', 'exportFrame',
@@ -194,6 +209,7 @@ export function renderAi(root) {
   }
 
   dropzone($('#drop'), async vid => {
+    releaseDecoder(v);
     v = vid; result = null; prevMask = null; baseMask = null;
     markKey = `${v.info.name}|${v.info.duration.toFixed(1)}|${v.info.width}x${v.info.height}`;
     marks = loadMarks(markKey);
@@ -215,6 +231,7 @@ export function renderAi(root) {
 
   async function loadFrame() {
     if (!v) return;
+    if (!v.sink) await ensurePreview();
     const t = +$('#t').value; $('#tl').textContent = t.toFixed(1) + ' 秒';
     frame = await frameAt(v, t);
     if (frame) draw();
@@ -252,6 +269,7 @@ export function renderAi(root) {
   $('#exportFrame').onclick = async () => {
     if (!v) return;
     try {
+      if (!v.sink) await ensurePreview();
       const f = await frameAt(v, +$('#t').value);
       const blob = await frameToPngBlob(f);
       prog.done(await saveBlob(blob, outName(v.info, `帧_${(+$('#t').value).toFixed(1)}s`, 'png')));
@@ -305,12 +323,6 @@ export function renderAi(root) {
     toast(`本次处理模式：${MODE_NAME[mode] || mode}`, 'info', { ms: 3200 });
     busy = true; pauseCtrl = new AbortController(); setButtons(false);
     const lock = await keepAwake();
-    const restorePreview = async () => {
-      if (v.file && !v.sink) {
-        try { Object.assign(v, await openVideo(v.file)); }
-        catch (e) { console.warn('恢复预览解码器失败', e); }
-      }
-    };
     const t0 = performance.now();
     let migan = null, phase = mode === 'inverse' ? '校准反解参数' : '模型初始化';
     try {
@@ -335,10 +347,9 @@ export function renderAi(root) {
           + (isFinite(eta) ? ` · 预计剩余 ${fmtEta(eta)}` : '')
           + `<br><span class="hint"><b>模式：${MODE_NAME[mode]}</b> · 外扩 ${expandPx} px · 后端：${mode === 'inverse' ? '无模型（纯反解）' : migan.backend === 'litert-gpu' ? '原生 GPU' : '原生 CPU'} · MI-GAN：${migan ? `${migan.frames} 帧 / ${Math.round(migan.ms)} ms` : '未加载'} · 时序稳定：${stabilizer ? '开' : '关'} · 可随时暂停，中断后可续跑</span>`;
       };
-      // 校准完成后释放常驻解码器：安卓 WebView 上同时持有两个 Input 读同一 Blob，
-      // 长视频容易触发读取失败（network error）。处理完在 finally 中重新打开供预览对比。
-      if (v.input) { try { v.input.dispose(); } catch { /* 已释放 */ } }
-      v.input = null; v.track = null; v.sink = null;
+      // 处理阶段释放常驻预览解码器：安卓 WebView 上同时持有两个 Input 读同一 Blob，
+      // 长视频容易触发读取失败（network error）。结束后仅在需要预览时按需恢复。
+      releaseDecoder(v);
       phase = '分段处理与合并';
       const res = existing
         ? await resumeJob(existing, v, keep, { migan, stabilizer, fusion, mode, expand: expandPx, onProgress, pauseSignal: pauseCtrl.signal })
@@ -356,10 +367,10 @@ export function renderAi(root) {
         const sigs = jf.tailSigs || [];
         let tailDup = 0;
         for (let i = 1; i < sigs.length; i++) if (sigs[i] === sigs[i - 1]) tailDup++;
-        $('#stat').innerHTML += `<br><span class="hint">帧数核对：读入 ${jf.inFrames || '?'} → 处理 ${jf.outFrames || '?'} → 合并 ${jf.mergedFrames || '?'} 帧 · 视频轨 ${(jf.source.duration || 0).toFixed(3)} 秒（末帧 ${(jf.source.lastFrameTs ?? 0).toFixed(3)}）· 尾部补帧 +30 帧（已裁掉） · 解码重复 ${jf.dupFrames ?? '?'} 帧（末 8 帧中 ${tailDup}）· 分段缓存已保留在「处理记录」中，可在那里删除。</span>`;
+        $('#stat').innerHTML += `<br><span class="hint">帧数核对：读入 ${jf.inFrames || '?'} → 处理 ${jf.outFrames || '?'} → 合并 ${jf.mergedFrames || '?'} 帧 · 视频轨 ${(jf.source.duration || 0).toFixed(3)} 秒（末帧 ${(jf.source.lastFrameTs ?? 0).toFixed(3)}）· ${jf.padFallback ? '尾部补帧降级（按原片末帧处理）' : '尾部补帧 +30 帧（已裁掉）'} · 解码重复 ${jf.dupFrames ?? '?'} 帧（末 8 帧中 ${tailDup}）· 分段缓存已保留在「处理记录」中，可在那里删除。</span>`;
         $('#resultCard').classList.remove('hidden');
         $('#ct').max = Math.max(0, v.info.duration - 0.05); $('#ct').value = +$('#t').value;
-        await restorePreview();
+        await ensurePreview();
         await showCompare();
         $('#resultCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
@@ -368,8 +379,12 @@ export function renderAi(root) {
       console.error('处理失败（' + phase + '）', e);
       const msg = e && (e.message || String(e)) || '未知错误';
       prog.error(new Error(`处理失败（阶段：${phase}）：${msg}`));
+      if (/network/i.test(msg)) {
+        toast('视频文件句柄可能已失效：请重新选择一次原视频后再处理', 'error', { ms: 6000 });
+      }
+      // 失败后立即释放残留解码器，不重开预览；拖动时间轴时会按需恢复
+      releaseDecoder(v);
     }
-    await restorePreview();
     migan && migan.dispose();
     lock && lock.release && lock.release();
     pauseCtrl = null; busy = false; setButtons(true);
