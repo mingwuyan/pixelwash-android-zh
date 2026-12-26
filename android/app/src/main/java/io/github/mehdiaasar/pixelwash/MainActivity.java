@@ -1,0 +1,14 @@
+package io.github.mehdiaasar.pixelwash;
+
+import android.os.Bundle;
+
+import com.getcapacitor.BridgeActivity;
+
+public class MainActivity extends BridgeActivity {
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(GallerySaverPlugin.class);
+        registerPlugin(MiganLiteRtPlugin.class);
+        super.onCreate(savedInstanceState);
+    }
+}

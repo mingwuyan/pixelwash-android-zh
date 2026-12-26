@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>隐私政策 · Pixelwash</title>
+<meta name="description" content="Pixelwash 在你的设备本地处理视频，不收集任何个人数据。">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<style>
+  :root { --ink: #171717; --body: #4d4d4d; --mute: #8f8f8f; --hairline: #ebebeb; --canvas: #fafafa; --link: #0068d6; color-scheme: light dark; }
+  @media (prefers-color-scheme: dark) { :root { --ink: #ededed; --body: #a1a1a1; --mute: #8f8f8f; --hairline: #2e2e2e; --canvas: #0a0a0a; --link: #52a8ff; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--canvas); color: var(--body); font: 400 16px/1.6 "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Arial, sans-serif; }
+  main { max-width: 720px; margin: 0 auto; padding: 48px 16px 72px; }
+  h1 { color: var(--ink); font-size: 34px; line-height: 1.15; letter-spacing: -1px; margin: 0 0 8px; font-weight: 600; }
+  h2 { color: var(--ink); font-size: 20px; letter-spacing: -0.4px; margin: 36px 0 8px; font-weight: 600; }
+  p, li { margin: 0 0 12px; }
+  ul { padding-left: 20px; }
+  a { color: var(--link); }
+  .meta { color: var(--mute); font-size: 14px; margin-bottom: 32px; }
+  .back { display: inline-block; margin-bottom: 32px; font-size: 14px; text-decoration: none; }
+  strong { color: var(--ink); font-weight: 600; }
+  hr { border: 0; border-top: 1px solid var(--hairline); margin: 40px 0 16px; }
+</style>
+</head>
+<body>
+<main>
+  <a class="back" href="./">← Pixelwash</a>
+  <h1>隐私政策</h1>
+  <p class="meta">适用于 Pixelwash 网站与 Pixelwash 安卓应用 · 生效日期：2026 年 11 月 9 日</p>
+
+  <p><strong>简而言之：Pixelwash 不收集、不存储、不分享任何个人数据。</strong>你的视频全部在本机处理，绝不会上传。</p>
+
+  <h2>我们是谁</h2>
+  <p>Pixelwash 是由 Aasar Mehdi（GitHub：<a href="https://github.com/mehdiaasar">mehdiaasar</a>）开发的免费开源水印去除与视频画质增强工具。完整源代码公开于 <a href="https://github.com/mehdiaasar/pixelwash">github.com/mehdiaasar/pixelwash</a>，你可以自行核对本文所述的一切。</p>
+
+  <h2>你的视频</h2>
+  <p>打开视频后，Pixelwash 完全借助浏览器或手机自带的视频解码器、编码器与图形处理器，在你的设备上完成读取、处理和写出结果。AI 超分模型同样在设备本地运行，并随应用一起分发。任何视频、画面帧、缩略图或文件名都不会发送给我们或任何第三方。</p>
+
+  <h2>我们收集什么</h2>
+  <p>什么都不收集。Pixelwash 没有账号、无需登录、没有统计分析、没有广告、没有追踪，也不使用 Cookie。它不会向我们或第三方运营的服务器发送任何数据。</p>
+
+  <h2>哪些内容会留在你的设备上</h2>
+  <ul>
+    <li><strong>已保存的水印：</strong>若你点击「记住水印」，其位置与尺寸会保存在浏览器或应用的本地存储中，便于下次自动识别。你可随时在应用中删除。</li>
+    <li><strong>主题选择</strong>（浅色或深色），保存在本地存储中。</li>
+    <li><strong>处理结果：</strong>在安卓端，完成后的视频保存在应用私有缓存中，直到你处理下一条视频；只有点击「保存到相册」时才会复制到相册（Movies/Pixelwash）。在网页端，只有点击「保存视频」时才会触发下载。</li>
+  </ul>
+  <p>卸载应用或清除网站数据即可删除 Pixelwash 存储的全部内容。</p>
+
+  <h2>分享</h2>
+  <p>在安卓端，点击「分享」按钮会把你的视频交给你自己选择的其他应用（例如 YouTube 或 Drive）。该应用如何处理视频受其自身隐私政策约束。Pixelwash 不会自行分享任何内容。</p>
+
+  <h2>安卓权限</h2>
+  <p>应用声明了框架（Capacitor）自带的常规网络权限。Pixelwash 不利用它发送你的任何数据；「源代码」等链接会在浏览器中打开。保存到相册使用 Android 媒体存储，无需存储权限。系统选图器仅向应用提供你选中的那一段视频。</p>
+
+  <h2>网站托管</h2>
+  <p>网站托管于 GitHub Pages。与任何托管服务一样，GitHub 可能为交付与保障站点安全而处理 IP 地址等技术信息，详见 <a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">GitHub 隐私声明</a>。Pixelwash 本身不会收到这些信息。</p>
+
+  <h2>儿童</h2>
+  <p>Pixelwash 是通用视频工具，不面向 13 岁以下儿童，也不会收集包括儿童在内的任何人的数据。</p>
+
+  <h2>政策变更</h2>
+  <p>若本政策有所变更，新版将以新的生效日期发布在本页。所有历史版本均保留在 GitHub 的公开提交历史中。</p>
+
+  <h2>联系我们</h2>
+  <p>对隐私有疑问？请前往 <a href="https://github.com/mehdiaasar/pixelwash/issues">github.com/mehdiaasar/pixelwash/issues</a> 提交 Issue。</p>
+
+  <hr>
+  <p class="meta">Pixelwash 免费且开源（MIT 协议）。</p>
+</main>
+</body>
+</html>
